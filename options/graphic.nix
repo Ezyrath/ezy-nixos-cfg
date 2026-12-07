@@ -11,7 +11,7 @@
       xdg-utils
       wl-clipboard
       yubioath-flutter # Yubico Authenticator (GUI: OATH, FIDO2, PIV, OTP slots)
-      nvtopPackages.full # GPU process monitor (AMD/Intel/Nvidia)
+      nvtop # GPU process monitor (AMD/Intel/Nvidia)
 
       # desktop & creative applications (native FOSS)
       audacity
