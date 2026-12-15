@@ -4,7 +4,8 @@
   lib,
   ...
 }:
-with lib; let
+with lib;
+let
   cfg = config.services.k0s;
 
   k0sBinary = pkgs.fetchurl {

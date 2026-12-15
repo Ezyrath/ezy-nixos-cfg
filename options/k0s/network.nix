@@ -3,7 +3,8 @@
   config,
   ...
 }:
-with lib; let
+with lib;
+let
   cfg = config.services.k0s;
 in {
   config = lib.mkIf cfg.enable {
