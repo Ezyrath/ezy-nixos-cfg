@@ -77,10 +77,46 @@
         withGraphic = true;
         #withAMD = true;
 
-        # Disable amdgpu runtime PM (BACO) on desktop with Ryzen iGPU + Radeon dGPU
-        # to prevent DisplayPort hotplug/wake failure when the monitor is turned off.
-        extraConfig = {
+        extraConfig = {pkgs, ...}: let
+          # Ryzen 9 9950X3D CCD0 (96 MB 3D V-Cache): cores 0-7 and SMT siblings 16-23
+          x3dCores = "0-7,16-23";
+          x3dProtonEnv = {
+            PROTON_CPU_TOPOLOGY = "16:0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23";
+            WINE_CPU_TOPOLOGY = "16:0,1,2,3,4,5,6,7,16,17,18,19,20,21,22,23";
+          };
+        in {
+          # Disable amdgpu runtime PM (BACO) on desktop with Ryzen iGPU + Radeon dGPU
+          # to prevent DisplayPort hotplug/wake failure when the monitor is turned off.
           boot.kernelParams = ["amdgpu.runpm=0"];
+
+          # Pin Proton/Wine games inside Flatpak launchers to 3D V-Cache CCD0
+          # (taskset cannot cross flatpak-portal / Pressure Vessel sub-sandboxes).
+          services.flatpak.overrides = {
+            "com.valvesoftware.Steam".Environment = x3dProtonEnv;
+            "com.heroicgameslauncher.hgl".Environment = x3dProtonEnv;
+            "com.epicgames.eglv2".Environment = x3dProtonEnv;
+            "com.hypixel.HytaleLauncher".Environment = x3dProtonEnv;
+            "com.github.Matoking.protontricks".Environment = x3dProtonEnv;
+            "io.github.ebkr.r2modman".Environment = x3dProtonEnv;
+          };
+
+          programs = {
+            # Pin GameMode clients (native Linux games, PrismLauncher, Heroic, RSI Launcher)
+            # to 3D V-Cache CCD0 and ignore Ryzen iGPU power sensor for CPU governor selection.
+            gamemode.settings = {
+              general.igpu_power_threshold = -1;
+              cpu.pin_cores = x3dCores;
+            };
+
+            # Pin native Star Citizen (nix-citizen / lug-wine-bin, which lacks WINE_CPU_TOPOLOGY)
+            # and its wineserver threads to 3D V-Cache CCD0.
+            rsi-launcher.preCommands = ''
+              ${pkgs.util-linux}/bin/taskset -pc ${x3dCores} $$ >/dev/null || true
+              for pid in $(${pkgs.procps}/bin/pgrep -u "$USER" wineserver 2>/dev/null); do
+                ${pkgs.util-linux}/bin/taskset -apc ${x3dCores} "$pid" >/dev/null || true
+              done
+            '';
+          };
         };
       };
 
