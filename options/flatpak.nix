@@ -1,7 +1,11 @@
 _: {
   services.flatpak = {
     enable = true;
-    #update.onActivation = true;
+    uninstallUnused = true;
+    update.auto = {
+      enable = true;
+      onCalendar = "Sun 04:10";
+    };
     remotes = [
       {
         name = "flathub";

@@ -8,6 +8,70 @@
       User git
       ProxyCommand /usr/bin/cloudflared access ssh --hostname %h
   '';
+
+  agyCleanupScript = pkgs.writeShellScript "ezy-agy-cleanup" ''
+    set -euo pipefail
+    AGY_BIN="$HOME/.local/bin/agy"
+
+    if [ -d "$HOME/.gemini/antigravity-cli/conversations" ]; then
+      echo "[cleanup] Pruning Antigravity CLI conversations (>30d) and compacting idle DBs..."
+      "$AGY_BIN" conversations clean --older-than 30d --yes || true
+      "$AGY_BIN" conversations compact --yes || true
+      "$AGY_BIN" conversations compact --delete-backups --yes || true
+    fi
+
+    if [ -d "$HOME/.gemini/antigravity/conversations" ]; then
+      echo "[cleanup] Pruning Antigravity 2.0 conversations (>30d) and compacting idle DBs..."
+      TMP_AGY_HOME="$(mktemp -d)"
+      trap 'rm -rf "$TMP_AGY_HOME"' EXIT
+      mkdir -p "$TMP_AGY_HOME/.gemini"
+      ln -s "$HOME/.gemini/antigravity" "$TMP_AGY_HOME/.gemini/antigravity-cli"
+      HOME="$TMP_AGY_HOME" "$AGY_BIN" conversations clean --older-than 30d --yes || true
+      HOME="$TMP_AGY_HOME" "$AGY_BIN" conversations compact --yes || true
+      HOME="$TMP_AGY_HOME" "$AGY_BIN" conversations compact --delete-backups --yes || true
+    fi
+  '';
+
+  userCleanupScript = pkgs.writeShellScript "ezy-user-cleanup" ''
+    set -euo pipefail
+
+    echo "[cleanup] Starting weekly user maintenance..."
+
+    # 1. Antigravity CLI (agy) & Antigravity 2.0 conversations (> 30 days) + offline DB compaction
+    if [ -x "$HOME/.local/bin/agy" ]; then
+      ${pkgs.ezy-tools-dev}/bin/dev -c "${agyCleanupScript}" || true
+    fi
+
+    # 2. Rootless Docker unused images, stopped containers, networks, and build cache (> 30 days)
+    DOCKER_SOCK="''${XDG_RUNTIME_DIR:-/run/user/$(${pkgs.coreutils}/bin/id -u)}/docker.sock"
+    if [ -S "$DOCKER_SOCK" ]; then
+      echo "[cleanup] Pruning unused rootless Docker resources (>30d)..."
+      DOCKER_HOST="unix://$DOCKER_SOCK" ${pkgs.docker}/bin/docker system prune -af --filter "until=720h" || true
+    fi
+
+    # 3. Superseded Cypress versions (always keep highest installed version; delete older ones > 30 days)
+    if [ -d "$HOME/.cache/Cypress" ]; then
+      LATEST_CYPRESS="$(${pkgs.findutils}/bin/find "$HOME/.cache/Cypress" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
+        | ${pkgs.gnugrep}/bin/grep -E '^[0-9]+\.' \
+        | ${pkgs.coreutils}/bin/sort -V \
+        | ${pkgs.coreutils}/bin/tail -n 1 || true)"
+      if [ -n "$LATEST_CYPRESS" ]; then
+        ${pkgs.findutils}/bin/find "$HOME/.cache/Cypress" -mindepth 1 -maxdepth 1 -type d -regex '.*/[0-9]+\..*' \
+          ! -name "$LATEST_CYPRESS" -mtime +30 -exec ${pkgs.coreutils}/bin/rm -rf {} + || true
+      fi
+    fi
+
+    # 4. Stale Cargo crate archives (> 60 days) & user Nix profile generations (> 14 days)
+    if [ -d "$HOME/.cargo/registry/cache" ]; then
+      echo "[cleanup] Pruning stale Cargo crate tarballs (>60d)..."
+      ${pkgs.findutils}/bin/find "$HOME/.cargo/registry/cache" -type f -name '*.crate' -mtime +60 -delete || true
+    fi
+
+    echo "[cleanup] Running user-level Nix garbage collection (>14d)..."
+    ${pkgs.nix}/bin/nix-collect-garbage --delete-older-than 14d || true
+
+    echo "[cleanup] Weekly user maintenance completed."
+  '';
 in {
   home = {
     packages = [
@@ -110,5 +174,34 @@ in {
         }
       ]
     '';
+  };
+
+  # Automated user-space cache expiration and weekly maintenance timer
+  systemd.user = {
+    tmpfiles.rules = [
+      "e %h/.local/share/Trash/files - - - 30d"
+      "e %h/.local/share/Trash/info - - - 30d"
+      "e %h/.cache/thumbnails - - - 30d"
+      "e %h/.cache/nix - - - 30d"
+      "e %h/.cache/drkonqi - - - 14d"
+    ];
+
+    services.ezy-user-cleanup = {
+      Unit.Description = "Weekly cleanup of Antigravity chats, rootless Docker, and dev caches";
+      Service = {
+        Type = "oneshot";
+        ExecStart = "${userCleanupScript}";
+      };
+    };
+
+    timers.ezy-user-cleanup = {
+      Unit.Description = "Weekly user cache and Antigravity conversation cleanup";
+      Timer = {
+        OnCalendar = "Sun 04:20";
+        Persistent = true;
+        RandomizedDelaySec = "5m";
+      };
+      Install.WantedBy = ["timers.target"];
+    };
   };
 }

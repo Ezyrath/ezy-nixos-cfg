@@ -199,6 +199,12 @@ in {
   ];
 
   services = {
+    # Monthly Btrfs scrub for data integrity verification and RAID-1 self-healing
+    btrfs.autoScrub = {
+      enable = true;
+      interval = "monthly";
+    };
+
     # Periodic TRIM for NVMe SSD longevity and performance
     fstrim = {
       enable = true;
@@ -267,6 +273,17 @@ in {
       runAsRoot = true;
       swtpm.enable = true;
     };
+  };
+
+  # Cap persisted systemd coredump storage and expire dumps older than 14 days
+  systemd = {
+    coredump.settings.Coredump = {
+      MaxUse = "2G";
+      KeepFree = "10G";
+    };
+    tmpfiles.rules = [
+      "d /var/lib/systemd/coredump 0755 root root 14d"
+    ];
   };
 
   # Impermanence configuration
